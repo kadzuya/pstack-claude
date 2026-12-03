@@ -48,6 +48,6 @@ Merge the parent in a PR of its own, not inside a feature PR. After each merge, 
 ## Status (2026-10-14)
 
 - Done: the mapping, the hook branch, generator and tests pass. The per-skill notes cover every playbook that asks for a worktree, a branch, or a PR command.
-- Found in a real thread: `CLAUDE_CODE_PROJECTS_SESSION` is set, and the GitHub CLI is not signed in, so PR work goes through the GitHub MCP tools.
+- Found in a real thread: `CLAUDE_CODE_PROJECTS_SESSION` is set. On 2026-10-14 the GitHub CLI was not signed in and PR work went through the GitHub MCP tools; on 2026-12-03 a thread had no GitHub MCP tools, and `gh api` REST worked while GraphQL (`gh pr ...`) was refused.
 - Not yet verified: that a real Project thread with the plugin installed reads the mapping and follows it.
 - Next: install the fork in a Project (marketplace `kadzuya/pstack-claude`, plugin `pstack@pstack-claude`, project scope in `.claude/settings.json`) and paste `projects-coordinator.md`'s block into its instructions, run one real feature through it, fix the mapping from what goes wrong, then add a scheduled session that merges `parent/main` on a cadence. Once it holds up, consider proposing the mapping to pstack-claude as a Projects runtime note.

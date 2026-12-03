@@ -22,7 +22,7 @@ const repo = join(dirname(fileURLToPath(import.meta.url)), "..");
 const PARENT_URL = "https://github.com/michael-denyer/pstack-claude";
 
 // The generator restamps these from VERSION, so the parent's text is safe to take.
-const STAMPED = [".claude-plugin/marketplace.json", `${PLUGIN}/.claude-plugin/plugin.json`, ...RUNTIMES.map((r) => r.manifest)];
+const STAMPED = [".claude-plugin/marketplace.json", `${PLUGIN}/.claude-plugin/plugin.json`, "installer/package.json", ...RUNTIMES.map((r) => r.manifest)];
 
 function git(args, { allowFail = false } = {}) {
   const result = spawnSync("git", args, { cwd: repo, encoding: "utf8" });
