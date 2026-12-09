@@ -1,6 +1,38 @@
 #!/bin/sh
 set -eu
 
+# Resolve an environment home override that accepts absolute paths and a
+# leading ~ (and on Windows Git Bash, backslashes, UNC shares, and drive-root
+# paths). Relative values that do not start with ~ are ignored because the hook
+# runs in the plugin root rather than the harness's launch directory.
+resolve_home_dir() {
+  dir="$1"
+  fallback="$2"
+  case "$(uname -s 2>/dev/null || true)" in
+    MINGW* | MSYS* | CYGWIN*)
+      # Keep any trailing newlines in the path through command substitution.
+      dir=$(printf '%s.' "$dir" | tr '\134' /)
+      dir=${dir%.}
+      case "$dir" in
+        //*) ;;
+        /*)
+          drive=$(cygpath -am . 2>/dev/null) || drive=
+          drive=${drive%%/*}
+          case "$drive" in
+            [A-Za-z]:) dir=$drive$dir ;;
+            *) dir= ;;
+          esac
+          ;;
+      esac
+      ;;
+  esac
+  case "$dir" in
+    /* | [A-Za-z]:[\\/]*) resolved_home_dir=$dir ;;
+    "~" | "~"/*) resolved_home_dir=$HOME${dir#?} ;;
+    *) resolved_home_dir=$fallback ;;
+  esac
+}
+
 # Each runtime's hooks file passes its own name. MiniMax Code runs Claude
 # Code's hooks file, so it is known by the MINIMAX_PLUGIN_ROOT it sets.
 runtime="${1:-}"
@@ -60,15 +92,8 @@ case "$runtime" in
   vibe)
     # Vibe sets PLUGIN_ROOT for a plugin hook and runs it in the plugin root.
     : "${PLUGIN_ROOT:=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)}"
-    # Vibe reads $VIBE_HOME when it is set and expands a leading ~. The hook
-    # runs in the plugin root, so any other relative value would name another
-    # directory than Vibe's; ignore it. Under Git Bash on Windows an absolute
-    # value starts with a drive letter.
-    case "${VIBE_HOME:-}" in
-      /* | [A-Za-z]:[\\/]*) sheet="$VIBE_HOME/pstack-models.md" ;;
-      "~" | "~"/*) sheet="$HOME${VIBE_HOME#?}/pstack-models.md" ;;
-      *) sheet="$HOME/.vibe/pstack-models.md" ;;
-    esac
+    resolve_home_dir "${VIBE_HOME:-}" "$HOME/.vibe"
+    sheet="$resolved_home_dir/pstack-models.md"
     reader="${PLUGIN_ROOT}/skills/setup-pstack/scripts/read-sheet.sh"
     ;;
   *)
@@ -85,10 +110,16 @@ else
   normalized=
 fi
 # PSTACK_SESSION_HOOK=off reaches sessions whose home starts empty, such as
-# Claude Code cloud sessions, where no user sheet survives.
+# Claude Code cloud sessions, where no user sheet survives. Off drops the
+# mandate. Antigravity's agent cannot read its sheet, Muse's is never told to,
+# and Copilot's read asks for path access, so those hooks go on below to
+# inject the sheet's checked lines without the mandate.
+off=0
 if [ "${PSTACK_SESSION_HOOK:-}" = off ] || printf '%s\n' "$normalized" | grep -qx 'session hook: off'; then
-  [ "$runtime" != agy ] || printf '{}\n'
-  exit 0
+  case "$runtime" in
+    agy | copilot | muse) off=1 ;;
+    *) exit 0 ;;
+  esac
 fi
 
 # Antigravity parses stdout as one JSON object with injectSteps. Its sheet sits
@@ -96,7 +127,7 @@ fi
 # and adds its known role lines to the mandate, and the agent never reads the
 # file.
 if [ "$runtime" = agy ]; then
-  printf '%s\n' "$normalized" | PSTACK_HOOKS=./hooks LC_ALL=C awk -v found="$found" \
+  printf '%s\n' "$normalized" | PSTACK_HOOKS=./hooks LC_ALL=C awk -v found="$found" -v off="$off" \
     -f ./hooks/json.awk \
     -f ./skills/setup-pstack/scripts/sheet.awk \
     -f ./hooks/agy-context.awk
@@ -108,7 +139,7 @@ fi
 # to the mandate, and the agent never reads the file. The hooks directory goes
 # through the environment, since awk expands backslash escapes in a -v value.
 if [ "$runtime" = copilot ]; then
-  printf '%s\n' "$normalized" | PSTACK_HOOKS="${COPILOT_PLUGIN_ROOT}/hooks" LC_ALL=C awk -v found="$found" \
+  printf '%s\n' "$normalized" | PSTACK_HOOKS="${COPILOT_PLUGIN_ROOT}/hooks" LC_ALL=C awk -v found="$found" -v off="$off" \
     -f "${COPILOT_PLUGIN_ROOT}/hooks/json.awk" \
     -f "${COPILOT_PLUGIN_ROOT}/skills/setup-pstack/scripts/sheet.awk" \
     -f "${COPILOT_PLUGIN_ROOT}/hooks/copilot-context.awk"
@@ -119,7 +150,7 @@ fi
 # mechanism, so the hook adds the sheet's known role lines to the Muse
 # mandate itself, rebuilt from their checked values.
 if [ "$runtime" = muse ]; then
-  printf '%s\n' "$normalized" | PSTACK_HOOKS="${MUSE_PLUGIN_ROOT}/hooks" LC_ALL=C awk -v found="$found" \
+  printf '%s\n' "$normalized" | PSTACK_HOOKS="${MUSE_PLUGIN_ROOT}/hooks" LC_ALL=C awk -v found="$found" -v off="$off" \
     -f "${MUSE_PLUGIN_ROOT}/skills/setup-pstack/scripts/sheet.awk" \
     -f "${MUSE_PLUGIN_ROOT}/hooks/muse-context.awk"
   exit 0
