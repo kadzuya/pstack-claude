@@ -6,6 +6,8 @@ This file is the release changelog, with one `## <version> - <title>` entry per 
 
 This release merges pstack-claude 0.9.181, whose entries follow, under the fork's Projects layer.
 
+The Projects mapping now says that a thread can wake itself after the turn ends, so the parent's new limits for a session that cannot do not apply there, and it gives `no-prose` replicates their own scratch clones.
+
 ## 0.9.181 - OpenCode recall and Reflect fixes, decision logs out of git status, and watch-pr through cancel-in-progress
 
 Recall and the session pickup transcript fallback use OpenCode's native session history. They check the worktree before reading a transcript, and pickup still reads the project checkpoint first. Thanks to @oliver-mee ([#701](https://github.com/michael-denyer/pstack-claude/pull/701)).

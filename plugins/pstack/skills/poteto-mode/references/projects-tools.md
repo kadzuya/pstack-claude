@@ -18,7 +18,7 @@ Upstream pstack isolates writers by running each one on its own remote machine a
 | Ask a fixed-choice question (`AskUserQuestion`) | `mcp__hearthbot__request_decision`: one question, two to four options, one recommended. Work continues on the recommended option while the card is open, except for a step no one can undo. |
 | Attach evidence (screenshots, logs, media) | Write it under `/mnt/project-files/<topic>/` and list it in `post_message`'s `attached_outputs`. |
 | Track tasks (the todolist) | `TaskCreate` / `TaskUpdate` as on Claude Code. Mirror the steps the operator should see into `update_progress_checklist`. |
-| Wait for an event (`loop`, a sleep loop, a watcher) | End the turn. Thread wakes, PR events (`subscribe_pr_activity`), and decision taps arrive as new turns. A recurring cadence is a routine (`create_trigger`). |
+| Wait for an event (`loop`, a sleep loop, a watcher) | End the turn. Thread wakes, PR events (`subscribe_pr_activity`), decision taps, and a `send_later` reminder arrive as new turns. A recurring cadence is a routine (`create_trigger`). So a thread can wake itself after the turn ends: the rules for a session that cannot (in **Autonomous run**, `autopilot-full`, and **Shipping**) do not apply. |
 | Search transcripts under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/` | `mcp__hearthbot__read_thread`, `read_project_chat`, `list_threads`, `read_messages_by_id`, and the project memory. Older sessions: `list_events` on the claude-code-remote server. |
 
 ## Splitting a request
@@ -78,6 +78,7 @@ The containers are reclaimed, so `~/.claude/pstack-models.md` does not survive a
 | `hillclimb` | Run one hypothesis at a time in the thread's checkout. Parallel hypotheses become separate threads, but each thread runs in its own container, so compare a hypothesis only with a baseline measured in the same thread. Keep `decision.tsv` under `/mnt/project-files/<topic>/`. |
 | `visual-parity` | One thread per component, each on its own branch, replaces one worktree per component. Shared primitives land first, before the component threads start. Iterate on a component inside its thread's turns instead of `/loop`. |
 | `arena` | Each candidate writes to its own scratch directory, not a worktree. |
+| `no-prose` | Run each ablation replicate in its own scratch clone, not a worktree, so no replicate can read another's commits. |
 | `swarm` | Workers that only read or measure run as background subagents. Workers that write go to separate threads, or write only to their own scratch directories. |
 | `pause-safely`, `session-pickup`, `recall` | `resume.mjs` stores checkpoints under the clone's git directory, which the container takes with it. Write the resume note under `/mnt/project-files/resume/<thread-title>/` and push a `wip:` commit to the thread's branch. On pickup, read the thread with `read_thread`, the project memory, that resume directory, and the repository ledger before any transcript. |
 | `worktree-cleanup` | Does not apply. Containers are reclaimed with their checkouts. |
