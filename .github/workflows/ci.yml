@@ -26,10 +26,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          # The release check below compares the tree with HEAD^1: the base
-          # commit a pull request's merge commit was made from, or the commit
-          # before a push to main.
-          fetch-depth: 2
+          # A fork sync also proves ancestry against the public upstream.
+          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24.22.3"
@@ -56,10 +54,20 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          REPOSITORY: ${{ github.repository }}
         run: |
           case "$EVENT:$ASSOCIATION" in
             push:* | pull_request:OWNER | pull_request:MEMBER | pull_request:COLLABORATOR)
-              bun tools/release.mjs check 'HEAD^1' ;;
+              if result=$(bun tools/release.mjs check 'HEAD^1' 2>&1); then
+                printf '%s\n' "$result"
+              elif [ "${REPOSITORY:-}" = kadzuya/pstack-claude ] &&
+                   ! git diff --quiet 'HEAD^1' HEAD -- VERSION; then
+                git fetch --no-tags https://github.com/michael-denyer/pstack-claude.git refs/heads/main
+                bun tools/release.mjs check-fork-sync 'HEAD^1' FETCH_HEAD
+              else
+                printf '%s\n' "$result" >&2
+                exit 1
+              fi ;;
             *)
               bun tools/release.mjs check 'HEAD^1' --no-release ;;
           esac

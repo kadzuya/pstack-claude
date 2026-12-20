@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { assertChangesHeading } from "../tools/generate.mjs";
-import { check, checkPullRequest, fold, foldChangelog, nextVersion, parseFragment, readFragments } from "../tools/release.mjs";
+import { check, checkForkSync, checkPullRequest, fold, foldChangelog, nextVersion, parseFragment, readFragments } from "../tools/release.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 const URL_ = "https://github.com/michael-denyer/pstack-claude";
@@ -254,6 +254,71 @@ describe("fold and check on a repository", () => {
   });
 });
 
+describe("checkForkSync on a repository", () => {
+  function syncedFork() {
+    const { root, git } = scratchRepo();
+    const write = (file, body) => writeFileSync(join(root, file), body);
+    const commit = (message) => { git("add", "."); git("commit", "-m", message); };
+    git("branch", "upstream");
+    const forkEntry = "## 0.9.173-projects.1 - Projects support\n\nFork text.\n\n";
+    const upstreamEntry = "## 1.0.0 - Version 1.0.0\n\nRelease text.\n\n";
+    write("VERSION", "0.9.173-projects.1\n");
+    write("CHANGES.md", CHANGELOG.replace("## 0.9.173", `${forkEntry}## 0.9.173`));
+    write("changes/fork.md", "Fork change awaiting its release.\n");
+    commit("Fork Projects");
+    const base = git("rev-parse", "HEAD").trim();
+
+    git("checkout", "upstream");
+    write("VERSION", "1.0.0\n");
+    write("CHANGES.md", CHANGELOG.replace("## 0.9.173", `${upstreamEntry}## 0.9.173`));
+    commit("Upstream release");
+    mkdirSync(join(root, "changes"), { recursive: true });
+    write("changes/next.md", "Upstream change after the release.\n");
+    commit("Next upstream fragment");
+
+    git("checkout", "main");
+    try { git("merge", "--no-commit", "--no-ff", "upstream"); } catch (err) {
+      if (!git("diff", "--name-only", "--diff-filter=U").includes("VERSION")) throw err;
+    }
+    write("VERSION", "1.0.0\n");
+    write("CHANGES.md", CHANGELOG.replace("## 0.9.173", `${upstreamEntry}${forkEntry}## 0.9.173`));
+    commit("Sync both histories");
+    return { root, git, write, commit, base };
+  }
+
+  test("accepts an imported stable version, both histories and pending upstream/fork fragments", () => {
+    const { root, base } = syncedFork();
+    expect(check(root, base)[0]).toContain("not a release fold");
+    expect(checkForkSync(root, base, "upstream")).toEqual([]);
+  });
+
+  test("rejects a version that is not present on the fetched upstream branch", () => {
+    const { root, base, write, commit } = syncedFork();
+    write("VERSION", "1.0.1\n");
+    commit("Invented version");
+    expect(checkForkSync(root, base, "upstream")[0]).toContain("exactly match");
+  });
+
+  test("rejects a branch with no new upstream ancestor", () => {
+    const { root, base } = syncedFork();
+    expect(checkForkSync(root, base, base)[0]).toContain("must merge new history");
+  });
+
+  test("rejects foreign fragments, edits to imported fragments, and missing fork history", () => {
+    const { root, base, write, commit } = syncedFork();
+    write("changes/extra.md", "Local change not in either parent.\n");
+    write("changes/next.md", "This was edited after importing.\n");
+    const log = readFileSync(join(root, "CHANGES.md"), "utf8");
+    write("CHANGES.md", log.replace(/## 0\.9\.173-projects\.1[^]*?(?=## 0\.9\.173 -)/, ""));
+    commit("Corrupt imported data");
+    expect(checkForkSync(root, base, "upstream")).toEqual([
+      expect.stringContaining("changed or dropped the release entry"),
+      expect.stringContaining("changes/next.md"),
+      expect.stringContaining("changes/extra.md"),
+    ]);
+  });
+});
+
 test("every fragment in changes/ is one fold accepts", () => {
   expect(() => readFragments(repoRoot)).not.toThrow();
 });
@@ -265,8 +330,8 @@ describe("CI's release check step", () => {
   const step = steps.find((entry) => entry.name === "Check VERSION and release headings change only in a release fold");
 
   test("the job fetches the first parent the step compares with", () => {
-    expect(steps[0].with["fetch-depth"]).toBe(2);
-    expect(step.env).toEqual({ EVENT: "${{ github.event_name }}", ASSOCIATION: "${{ github.event.pull_request.author_association }}" });
+    expect(steps[0].with["fetch-depth"]).toBe(0);
+    expect(step.env).toEqual({ EVENT: "${{ github.event_name }}", ASSOCIATION: "${{ github.event.pull_request.author_association }}", REPOSITORY: "${{ github.repository }}" });
   });
 
   // A refused version bump should not also hide the test results.
@@ -299,6 +364,30 @@ describe("CI's release check step", () => {
       rmSync(bin, { recursive: true, force: true });
     }
   });
+  test.skipIf(process.platform === "win32").each([
+    ["kadzuya/pstack-claude", "OWNER", true],
+    ["kadzuya/pstack-claude", "CONTRIBUTOR", false],
+    ["michael-denyer/pstack-claude", "OWNER", false],
+  ])("only a privileged fork sync may fetch upstream (%s, %s)", (repository, association, isSync) => {
+    const bin = mkdtempSync(join(tmpdir(), "pstack-fork-ci-"));
+    dirs.push(bin);
+    writeFileSync(join(bin, "bun"), '#!/bin/sh\nprintf "%s\\n" "$*"\n[ "$2" = check-fork-sync ]\n', { mode: 0o755 });
+    writeFileSync(join(bin, "git"), '#!/bin/sh\nprintf "git %s\\n" "$*"\n[ "$1" = fetch ]\n', { mode: 0o755 });
+    const result = spawnSync("bash", ["-eo", "pipefail", "-c", step.run], {
+      env: { PATH: `${bin}:${process.env.PATH}`, EVENT: "pull_request", ASSOCIATION: association, REPOSITORY: repository },
+      encoding: "utf8",
+    });
+    if (isSync) {
+      expect(result.status).toBe(0);
+      expect(result.stdout).toContain("git fetch --no-tags https://github.com/michael-denyer/pstack-claude.git refs/heads/main");
+      expect(result.stdout).toContain("tools/release.mjs check-fork-sync HEAD^1 FETCH_HEAD");
+    } else {
+      expect(result.status).toBe(1);
+      expect(result.stdout + result.stderr).not.toContain("git fetch");
+      expect(result.stdout + result.stderr).not.toContain("check-fork-sync");
+    }
+  });
+
 });
 
 describe("CI concurrency on main", () => {
