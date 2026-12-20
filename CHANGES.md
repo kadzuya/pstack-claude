@@ -2,6 +2,30 @@
 
 This file is the release changelog, with one `## <version> - <title>` entry per release, newest first. A pull request adds a `changes/<slug>.md` fragment instead of editing it, and `bun tools/release.mjs fold` writes the fragments into the next entry. The Cursor-to-Claude rewrite rules live in [`tools/substitutions.json`](tools/substitutions.json), and the [sync boundary](CONTRIBUTING.md#the-sync-boundary) in `CONTRIBUTING.md` defines how a change to upstream's skill content is declared.
 
+## 1.0.0 - Version 1.0.0
+
+This release sets the version to 1.0.0. No skill, agent or installer behavior changed since 0.9.188: the changes since then are to CI and the test setup.
+
+## 0.9.188 - OpenCode routing survives denied skills
+
+OpenCode keeps routing in root sessions when a policy denies another pstack skill or a user skill replaces one. Routing still requires `pstack-poteto-mode` from the same installation. Thanks to @oliver-mee ([#756](https://github.com/michael-denyer/pstack-claude/pull/756)).
+
+## 0.9.187 - Orca seats for Claude Code panels
+
+On Claude Code, an `orca seats:` line in the sheet now adds panel members from other harnesses when the session runs in [Orca](https://github.com/stablyai/orca), as requested in [#475](https://github.com/michael-denyer/pstack-claude/issues/475). Each seat, such as `codex` or `antigravity`, is an Orca agent ID with an optional model ID and effort. In an Orca terminal or chat panel, the SessionStart hook names the active sheet for every role, says when the session is `claude -p`, and points to the [Orca seats reference](plugins/pstack/skills/poteto-mode/references/orca-seats.md). Through Orca's own `orchestration` skill, `arena` and `interrogate` start one Orca worker per seat beside their Claude subagents. Every other agent stays a Claude subagent, and outside Orca the line has no effect.
+
+## 0.9.186 - OMP model guard, Pi tab settling, Lean statechart fixes, and new artwork
+
+OMP refuses a `poteto-agent` task call without a model when the model sheet specifies concrete role selectors and omp would accept a per-call model for that agent (`task.perCallModel` on, no `task.agentModelOverrides` entry), so the agent can retry with the correct selector instead of silently inheriting the parent model. Thanks to @heredia-stack ([#697](https://github.com/michael-denyer/pstack-claude/pull/697)).
+
+Rex and Orca tabs now wait for Pi to finish the agent run before closing. An extension that queues a follow-up while Pi is settling can finish its work, and the parent gets the final reply. Thanks to @baoxiaohanly-cmd ([#750](https://github.com/michael-denyer/pstack-claude/pull/750)).
+
+`statechart`'s Lean extractor now spawns abortable child processes in their own process group on POSIX and terminates the process group via `killGroup` on `AbortSignal`, so descendants that inherit stdio pipes cannot survive an abort and keep the run hanging.
+
+`statechart`'s Lean proof chart and report now pass a case tag named after a JavaScript `Object.prototype` member, such as a constructor called `toString` or `valueOf`, through unchanged. Before, `humanCaseTag` looked the tag up in a plain object, found the inherited function, and printed its text (`function toString() { [native code] }`) in edge labels, folded-case lines, and goal headings. A `lean-toolchain` pinned to `leanprover/lean4:valueOf` is now refused as an unsupported toolchain. Before, it passed the support check, and without `LEAN_SYSROOT` or a Lean on `PATH` failed with `Cannot read properties of undefined`. Thanks to @cleoanka ([#749](https://github.com/michael-denyer/pstack-claude/pull/749)).
+
+The README has a new 1344x378 header banner (`assets/pstack-header.png`) that lists the supported harnesses. It, the README overview (`assets/pstack-overview.png`), the plugin and repository icons (`assets/pstack-icon.png`, `plugins/pstack/assets/pstack-icon.png`, and `plugins/pstack/.claude-plugin/icon.png`), and a new 1280x640 social media banner (`assets/pstack-social-banner.png`) now match the midnight-navy, electric-blue, cyan, and warm-amber visual system of `agent-formal-verify`. Every PNG carries only `IHDR`, `IDAT`, and `IEND` chunks, and the shipped 512x512 plugin icons stay under the 200 KB directory-scan ceiling.
+
 ## 0.9.185-projects.1 - merge pstack-claude 0.9.185 (kadzuya fork)
 
 This release merges pstack-claude 0.9.185, whose entries follow, under the fork's Projects layer.

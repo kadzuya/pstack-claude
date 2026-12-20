@@ -16,6 +16,9 @@
 //     base the merge commit was made from, with --no-release for an author
 //     who cannot push here. Locally, pass the merge base: a branch behind a
 //     release compared with the new tip reads as lowering VERSION.
+//   bun tools/release.mjs check-fork-sync <base> <fetched-upstream-ref>
+//     Check a committed merge against a separately fetched upstream branch.
+//     This is not a release fold or a tag/publish command.
 //
 // A fragment is Markdown: the paragraphs the release entry carries for the
 // change, what changed and why. Optional frontmatter credits an outside
@@ -241,6 +244,73 @@ export function check(root, base, options) {
   return problems;
 }
 
+// A fork sync imports a version already released on the independently fetched
+// upstream branch; it does not fold a new release in this repository.
+export function checkForkSync(root, base, upstreamRef) {
+  const head = "HEAD";
+  const imported = git(root, "merge-base", head, upstreamRef).trim();
+  const common = git(root, "merge-base", base, imported).trim();
+  if (imported === common) return ["fork sync must merge new history from the upstream branch"];
+
+  const show = (ref, path) => git(root, "show", `${ref}:${path}`);
+  const previous = show(base, "VERSION").trim().replace(/-projects\.[1-9]\d*$/, "");
+  const actual = show(head, "VERSION").trim();
+  const upstreamVersion = show(imported, "VERSION").trim();
+  if (actual !== upstreamVersion) return ["fork VERSION must exactly match the imported upstream commit"];
+  try {
+    nextVersion(previous, actual);
+  } catch (err) {
+    return [err.message];
+  }
+
+  const entries = (ref) => {
+    const lines = show(ref, "CHANGES.md").split("\n");
+    const headings = new Set(versionHeadings(lines.join("\n")));
+    const starts = [...markdownBlocks(lines)].filter((b) => b.close === undefined && headings.has(b.line)).map((b) => b.start);
+    const entries = new Map(starts.map((start, i) => [lines[start], lines.slice(start, starts[i + 1]).join("\n").trimEnd()]));
+    if (entries.size !== starts.length) throw new Error(`duplicate release heading in ${ref}:CHANGES.md`);
+    return entries;
+  };
+  const oldLog = entries(base);
+  const parentLog = entries(imported);
+  const log = entries(head);
+  const first = parentLog.keys().next().value;
+  if (!first?.startsWith(`## ${actual} - `) || log.keys().next().value !== first) {
+    return ["fork CHANGES.md must start with the imported upstream release heading"];
+  }
+  const problems = [];
+  for (const [heading, entry] of [...oldLog, ...parentLog]) {
+    if (log.get(heading) !== entry) problems.push(`fork sync changed or dropped the release entry "${heading}"`);
+  }
+  for (const heading of log.keys()) {
+    if (!oldLog.has(heading) && !parentLog.has(heading)) problems.push(`fork sync added a new local release entry "${heading}"`);
+  }
+
+  const fragments = (ref) => new Map(git(root, "ls-tree", "-r", "-z", ref, "--", `${FRAGMENTS}/`)
+    .split("\0").filter(Boolean).map((line) => {
+      const tab = line.indexOf("\t");
+      return [line.slice(tab + 1), line.slice(0, tab)];
+    }));
+  const [ancestor, before, upstream, after] = [common, base, imported, head].map(fragments);
+  const paths = new Set([...ancestor.keys(), ...before.keys(), ...upstream.keys(), ...after.keys()]);
+  for (const path of paths) {
+    const [a, b, u, h] = [ancestor, before, upstream, after].map((m) => m.get(path));
+    if (b !== a && u !== a && b !== u) {
+      problems.push(`fork sync cannot auto-verify conflicting change fragment ${path}`);
+    } else if (h !== (u === a ? b : u)) {
+      problems.push(`fork sync changed, added, or dropped an unrelated change fragment: ${path}`);
+    }
+  }
+  for (const path of after.keys()) {
+    try {
+      parseFragment(path.slice(FRAGMENTS.length + 1), show(head, path));
+    } catch (err) {
+      problems.push(err.message);
+    }
+  }
+  return problems;
+}
+
 function main(argv) {
   const [command, ...rest] = argv;
   if (command === "fold") {
@@ -251,6 +321,13 @@ function main(argv) {
     fold(repo, { title, version: positional[0] });
     return;
   }
+  if (command === "check-fork-sync" && rest.length === 2 && rest.every((ref) => !ref.startsWith("--"))) {
+    const problems = checkForkSync(repo, rest[0], rest[1]);
+    for (const problem of problems) console.error(`FAIL: ${problem}`);
+    if (problems.length) process.exit(1);
+    console.log("ok: fork sync preserves the imported upstream release, both changelogs, and pending fragments");
+    return;
+  }
   const refs = rest.filter((arg) => arg !== "--no-release");
   if (command === "check" && refs.length === 1 && !refs[0].startsWith("--")) {
     const problems = check(repo, refs[0], { releaseAllowed: !rest.includes("--no-release") });
@@ -259,7 +336,7 @@ function main(argv) {
     console.log(`ok: VERSION and the CHANGES.md release headings match ${refs[0]}, or change as a release fold`);
     return;
   }
-  throw new Error("usage: bun tools/release.mjs fold --title <title> [<version>] | check <base> [--no-release]");
+  throw new Error("usage: bun tools/release.mjs fold --title <title> [<version>] | check <base> [--no-release] | check-fork-sync <base> <fetched-upstream-ref>");
 }
 
 if (isMain(import.meta.url)) {
