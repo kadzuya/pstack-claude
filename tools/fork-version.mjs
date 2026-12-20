@@ -56,7 +56,7 @@ if (import.meta.main) {
     console.log(`${RECORD} is current at ${version}`);
   } else if (record.version === version && !process.argv.includes("--amend")) {
     console.error(
-      `${PLUGIN} changed but VERSION is still ${version}. Bump VERSION to the next -projects.N, add its CHANGES.md entry, run bun tools/generate.mjs, then rerun this.`,
+      `${PLUGIN} changed but VERSION is still ${version}. Use a new VERSION for changed plugin contents, add its CHANGES.md entry, run bun tools/generate.mjs, then rerun this.`,
     );
     process.exit(1);
   } else {
