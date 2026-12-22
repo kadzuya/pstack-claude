@@ -4,8 +4,9 @@ import { describe, expect, test } from "bun:test";
 import { nextVersion, resolveChanges } from "../tools/parent-merge.mjs";
 
 describe("nextVersion", () => {
-  test("a new parent release restarts N at 1", () => {
-    expect(nextVersion("0.9.84-projects.3\n", "0.9.90", false)).toBe("0.9.90-projects.1");
+  test("a new parent release retains its exact stable version", () => {
+    expect(nextVersion("0.9.84-projects.3\n", "0.9.90", false)).toBe("0.9.90");
+    expect(nextVersion("1.0.0", "1.0.1", true)).toBe("1.0.1");
   });
   test("a plugin change under the same parent release moves N on", () => {
     expect(nextVersion("0.9.90-projects.1", "0.9.90", true)).toBe("0.9.90-projects.2");
