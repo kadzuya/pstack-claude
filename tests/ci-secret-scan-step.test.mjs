@@ -32,6 +32,7 @@ beforeEach(() => {
   env = {
     PATH: `${join(dir, "bin")}:${process.env.PATH}`,
     HOME: dir,
+    LANG: "C.UTF-8", // as on GitHub's Ubuntu runners
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "t",
@@ -40,10 +41,11 @@ beforeEach(() => {
     GIT_COMMITTER_EMAIL: "t@example.com",
   };
   // This gitleaks records its arguments, a .gitleaksignore that it would read, and what git log shows
-  // it. It prints git's messages and never finds a leak.
+  // it. It prints git's messages, and exits with $GITLEAKS_STATUS as if it had found a leak. For the
+  // decoded copies it records its arguments, their names and their text, and exits with $DECODED_STATUS.
   writeFileSync(
     join(dir, "bin/gitleaks"),
-    '#!/bin/bash\nprintf "%s\\n" "$@" > "$SCANNED"\n[ ! -e .gitleaksignore ] || echo .gitleaksignore >> "$SCANNED"\ngit log -p -U0 ${!#/--log-opts=/} > "$SHOWN"\nexit 0\n',
+    '#!/bin/bash\nif [ "$1" = dir ]; then\n  printf "%s\\n" "$@" > "$SCANNED.dir"\n  shopt -s nullglob dotglob\n  copies=("${!#}"/*.txt "${!#}"/*/*)\n  printf "%s\\n" "${copies[@]##*/}" > "$DECODED.names"\n  cat "${copies[@]}" /dev/null > "$DECODED"\n  exit "${DECODED_STATUS:-0}"\nfi\nprintf "%s\\n" "$@" > "$SCANNED"\n[ ! -e .gitleaksignore ] || echo .gitleaksignore >> "$SCANNED"\ngit log -p -U0 ${!#/--log-opts=/} > "$SHOWN"\nexit "${GITLEAKS_STATUS:-0}"\n',
     { mode: 0o755 },
   );
   git("init", "--initial-branch=main");
@@ -54,14 +56,16 @@ afterEach(() => rmSync(dir, { recursive: true, force: true }));
 function scan(base, extra = {}) {
   const scanned = join(dir, "scanned");
   const shown = join(dir, "shown");
+  const decoded = join(dir, "decoded.txt");
   // GitHub runs a step body as `bash -e <file>`.
   writeFileSync(join(dir, "step.sh"), step.run);
   const { status, stdout, stderr } = spawnSync("bash", ["-e", join(dir, "step.sh")], {
     cwd: repo,
-    env: { ...env, BASE_SHA: base, RUNNER_TEMP: dir, SCANNED: scanned, SHOWN: shown, ...extra },
+    env: { ...env, BASE_SHA: base, RUNNER_TEMP: dir, SCANNED: scanned, SHOWN: shown, DECODED: decoded, ...extra },
     encoding: "utf8",
   });
-  const args = existsSync(scanned) ? readFileSync(scanned, "utf8").trim().split("\n") : [];
+  const argsIn = (file) => (existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : []);
+  const args = argsIn(scanned);
   const option = (name) => args.find((arg) => arg.startsWith(`--${name}=`))?.slice(name.length + 3) ?? null;
   // The runner reads stderr as a stream of its own, which it can handle before the step stops commands.
   expect(stderr).toBe("");
@@ -71,6 +75,9 @@ function scan(base, extra = {}) {
     config: option("config"),
     logOpts: option("log-opts"),
     shown: existsSync(shown) ? readFileSync(shown, "utf8") : null,
+    decodedArgs: argsIn(`${scanned}.dir`),
+    decoded: existsSync(decoded) ? readFileSync(decoded, "utf8") : null,
+    decodedNames: argsIn(`${decoded}.names`),
     output: stdout,
     commands: commandsIn(stdout),
   };
@@ -107,6 +114,12 @@ describe("the secret scan step", () => {
     const base = commit("a.txt", "one\n");
     commit("b.txt", "two\n");
     expect(scan(base)).toMatchObject({ passed: true, logOpts: `--text --no-renames --diff-merges=first-parent ${base}..HEAD`, commands: [] });
+  });
+
+  test("fails when gitleaks finds a leak", () => {
+    const base = commit("a.txt", "one\n");
+    commit("b.txt", "two\n");
+    expect(scan(base, { GITLEAKS_STATUS: "1" })).toMatchObject({ passed: false, logOpts: expect.stringContaining(base) });
   });
 
   test("scans the full history when the base commit is absent", () => {
@@ -181,10 +194,11 @@ describe("the secret scan step", () => {
     const base = commit("a.txt", "one\n");
     commit(".gitleaks.toml", "[allowlist]\npaths = ['.*']\n");
     commit(".gitleaksignore", "a:b:c:1\n");
-    const { passed, args, config } = scan(base);
+    const { passed, args, config, decodedArgs } = scan(base);
     expect(passed).toBe(true);
     expect(args).toContain("--ignore-gitleaks-allow");
     expect(args).not.toContain(".gitleaksignore");
+    expect(decodedArgs).toEqual(expect.arrayContaining(["--ignore-gitleaks-allow", `--config=${config}`]));
     expect(Bun.TOML.parse(readFileSync(config, "utf8"))).toMatchObject({ extend: { useDefault: true } });
   });
 
@@ -225,6 +239,111 @@ describe("the secret scan step", () => {
       commit('mid\\dle "\\\n.txt', lines);
       expect(scan(base)).toMatchObject({ passed: true, commands: [] });
     });
+  });
+
+  // gitleaks 8.30.1 reports no leak for a key that it finds in the same text saved as UTF-8.
+  describe("with a UTF-16 file", () => {
+    const littleEndian = Buffer.from("\ufeffcontent\n", "utf16le");
+
+    test.each([
+      ["little-endian", littleEndian],
+      ["big-endian", Buffer.from(littleEndian).swap16()],
+    ])("fails and names the file when it is %s", (_, bytes) => {
+      const base = commit("a.txt", "one\n");
+      commit("first.txt", "two\n");
+      commit("a name.txt", bytes);
+      commit("last.txt", "three\n");
+      const run = scan(base);
+      expect(run).toMatchObject({ passed: false, logOpts: null, commands: ["error"] });
+      expect(run.output).toContain("\na name.txt\n");
+    });
+
+    test("still fails when a later commit saves the file as UTF-8, and says which commit to change", () => {
+      const base = commit("a.txt", "one\n");
+      commit("b.txt", littleEndian);
+      commit("b.txt", "content\n");
+      const run = scan(base);
+      expect(run).toMatchObject({ passed: false, logOpts: null, commands: ["error"] });
+      expect(run.output).toContain("save it as UTF-8 in the commit that adds it");
+    });
+
+    test("passes when the file is deleted, or saved as UTF-8 with a byte order mark", () => {
+      commit("a.txt", littleEndian);
+      const base = commit("b.txt", littleEndian);
+      git("rm", "a.txt");
+      commit("b.txt", "\ufeffcontent\n");
+      expect(scan(base)).toMatchObject({ passed: true, commands: [] });
+    });
+  });
+
+  // gitleaks finds no key in this text either, and no mark tells the step to refuse the file.
+  describe("with UTF-16 or UTF-32 text that has no byte order mark", () => {
+    const text = "first\ncontent to scan\n";
+    const utf16 = Buffer.from(text, "utf16le");
+    const utf32 = Buffer.from(text.replace(/./gs, "$&\0\0\0"));
+
+    test.each([
+      ["UTF-16 little-endian", utf16],
+      ["UTF-16 big-endian", Buffer.from(utf16).swap16()],
+      ["UTF-32 little-endian", utf32],
+      ["UTF-32 big-endian", Buffer.from(utf32).swap32()],
+    ])("gives gitleaks a decoded copy of %s, and names the file", (_, bytes) => {
+      const base = commit("a.txt", "one\n");
+      commit("a name.txt", bytes);
+      const run = scan(base);
+      expect(run).toMatchObject({ passed: true, commands: [] });
+      expect(run.decoded).toContain(`\n${text}`);
+      expect(run.output).toMatch(/^decoded [0-9a-f]{40} a name\.txt$/m);
+    });
+
+    // Some rules apply only to a file with a certain name, but gitleaks dir skips names such as app.browser.config.
+    test("gives gitleaks a copy under the name of each file and one under the SHA of its content", () => {
+      const base = commit("a.txt", "one\n");
+      mkdirSync(join(repo, "sub"));
+      commit("sub/nuget.config", utf16);
+      commit(".env", utf16);
+      expect(scan(base).decodedNames).toEqual([`${git("rev-parse", "HEAD:.env")}.txt`, ".env", "nuget.config"]);
+    });
+
+    // A rule that needs a word boundary misses a key that runs into the text beside it. U+7841 holds the byte of an "A".
+    describe.each([
+      ["little-endian", (bytes) => bytes],
+      ["big-endian", (bytes) => bytes.swap16()],
+    ])("in UTF-16 %s", (_, order) => {
+      test.each(["\u7841", "\0", "\0after\0"])("keeps the text apart from %j beside it", (neighbor) => {
+        const base = commit("a.txt", "one\n");
+        commit("b.dat", order(Buffer.from(`${neighbor}content to scan${neighbor}`, "utf16le")));
+        expect(scan(base).decoded).toMatch(/(?<!\w)content to scan(?!\w)/);
+      });
+    });
+
+    test("fails when gitleaks finds a leak in a decoded copy", () => {
+      const base = commit("a.txt", "one\n");
+      commit("b.txt", utf16);
+      expect(scan(base, { DECODED_STATUS: "1" }).passed).toBe(false);
+    });
+
+    test("fails when a file cannot be decoded", () => {
+      const base = commit("a.txt", "one\n");
+      commit("b.txt", utf16);
+      writeFileSync(join(dir, "bin/perl"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
+      expect(scan(base)).toMatchObject({ passed: false, logOpts: null, commands: ["error"] });
+    });
+
+    test("does not copy a file without a NUL byte", () => {
+      const base = commit("a.txt", "one\n");
+      commit("b.txt", text);
+      const run = scan(base);
+      expect(run.decodedNames).toEqual([""]);
+      expect(run.output).not.toContain("decoded");
+    });
+  });
+
+  test("passes when a commit adds a submodule", () => {
+    const base = commit("a.txt", "one\n");
+    git("update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},module`);
+    git("commit", "-m", "module");
+    expect(scan(base)).toMatchObject({ passed: true, commands: [] });
   });
 
   test("turns commands on again only with a token that a commit cannot know", () => {
