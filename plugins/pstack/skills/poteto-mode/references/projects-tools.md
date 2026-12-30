@@ -1,25 +1,25 @@
 # Claude Projects mapping for pstack
 
-A Claude Project runs Claude Code sessions in the cloud: one coordinator session that watches the project chat, and one thread session per thread, each in its own container with its own clone. The skills work as written on Claude Code. This file covers what changes because the session is one of many in a Project. Read it when a thread receives a request that spans more than one stage or file, or when a pstack skill names a worktree, a branch or PR command, a store under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/`, the `loop` skill, `AskUserQuestion`, a reply to the operator, or a transcript. Tool names below are the ones a thread had on 2026-11-27, and the GitHub access the one a thread had on 2026-12-03; when a name is missing from the tool list, use the `mcp__hearthbot__*` tool that does the same job.
+A Claude Project runs Claude Code sessions in the cloud: one coordinator session that watches the project chat, and one thread session per thread, each in its own container with its own clone. The skills work as written on Claude Code. This file covers what changes because the session is one of many in a Project. Read it when a thread receives a request that spans more than one stage or file, or when a pstack skill names a worktree, a branch or PR command, a store under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/`, the `loop` skill, `AskUserQuestion`, a reply to the operator, or a transcript. Tool names below are the ones a thread had on 2026-11-27, and the GitHub access the one a thread had on 2026-12-03; when a name is missing from the tool list, use the tool on the `hearthbot` MCP server that does the same job.
 
 Upstream pstack isolates writers by running each one on its own remote machine and branch. The Claude Code port replaced those with worktrees on one machine. In a Project, threads are the closer match to upstream's remote workers, so this mapping uses them.
 
 ## Detect
 
 - The environment variable `CLAUDE_CODE_PROJECTS_SESSION` is set. The plugin's SessionStart hook checks it and adds a pointer to this file.
-- `mcp__hearthbot__*` tools are in the tool list. A thread has `post_message`, `update_progress_checklist`, `request_decision`, and `message_coordinator`. The coordinator posts in the project chat and is the only session that starts threads.
+- Tools from the `hearthbot` MCP server are in the tool list. A thread has `post_message`, `update_progress_checklist`, `request_decision`, and `message_coordinator`. The coordinator posts in the project chat and is the only session that starts threads.
 
 ## Tool actions
 
 | pstack / Claude action | In a Project |
 |---|---|
-| Reply to the operator, a checkpoint report, the playbook's **Reply** | `mcp__hearthbot__post_message`, in the thread or, from the coordinator, in the project chat. Plain assistant text reaches no one. Every turn ends with a `mcp__hearthbot__` call; `no_reply_needed` ends one that needs no message. |
-| A status message, a progress line | `mcp__hearthbot__update_progress_checklist` in a thread: the whole checklist each call, one step per line marked done, in progress, or not started. It notifies no one, so use it for progress and keep `post_message` for results, blockers, and questions. `react` acknowledges a message whose answer needs work first. |
-| Ask a fixed-choice question (`AskUserQuestion`) | `mcp__hearthbot__request_decision`: one question, two to four options, one recommended. Work continues on the recommended option while the card is open, except for a step no one can undo. |
+| Reply to the operator, a checkpoint report, the playbook's **Reply** | `post_message` on the `hearthbot` MCP server, in the thread or, from the coordinator, in the project chat. Plain assistant text reaches no one. Every turn ends with a call to the `hearthbot` MCP server; `no_reply_needed` ends one that needs no message. |
+| A status message, a progress line | `update_progress_checklist` on the `hearthbot` MCP server in a thread: the whole checklist each call, one step per line marked done, in progress, or not started. It notifies no one, so use it for progress and keep `post_message` for results, blockers, and questions. `react` acknowledges a message whose answer needs work first. |
+| Ask a fixed-choice question (`AskUserQuestion`) | `request_decision` on the `hearthbot` MCP server: one question, two to four options, one recommended. Work continues on the recommended option while the card is open, except for a step no one can undo. |
 | Attach evidence (screenshots, logs, media) | Write it under `/mnt/project-files/<topic>/` and list it in `post_message`'s `attached_outputs`. |
 | Track tasks (the todolist) | `TaskCreate` / `TaskUpdate` as on Claude Code. Mirror the steps the operator should see into `update_progress_checklist`. |
 | Wait for an event (`loop`, a sleep loop, a watcher) | End the turn. Thread wakes, PR events (`subscribe_pr_activity`), decision taps, and a `send_later` reminder arrive as new turns. A recurring cadence is a routine (`create_trigger`). So a thread can wake itself after the turn ends: the rules for a session that cannot (in **Autonomous run**, `autopilot-full`, and **Shipping**) do not apply. |
-| Search transcripts under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/` | `mcp__hearthbot__read_thread`, `read_project_chat`, `list_threads`, `read_messages_by_id`, and the project memory. Older sessions: `list_events` on the claude-code-remote server. |
+| Search transcripts under `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/` | `read_thread` on the `hearthbot` MCP server, `read_project_chat`, `list_threads`, `read_messages_by_id`, and the project memory. Older sessions: `list_events` on the claude-code-remote server. |
 
 ## Splitting a request
 
