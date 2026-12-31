@@ -44,12 +44,14 @@ export function parseVersion(version) {
   return { base: match[1], n: match[2] ? Number(match[2]) : 0 };
 }
 
-// The fork's next VERSION: a new parent release restarts N at 1, and a
-// parent change to the plugin under an unchanged release moves N on.
+// Import a new parent release under its exact stable VERSION. The fork is
+// distributed separately and CI verifies the genuine parent release. A local
+// content change under an unchanged parent version still needs a distinct
+// Projects suffix; do not reset the recorded plugin hash at the same version.
 export function nextVersion(ours, theirs, pluginChanged) {
   const fork = parseVersion(ours);
   const parent = parseVersion(theirs);
-  if (parent.base !== fork.base) return `${parent.base}-projects.1`;
+  if (parent.base !== fork.base) return parent.base;
   if (pluginChanged) return `${fork.base}-projects.${fork.n + 1}`;
   return ours.trim();
 }
@@ -91,7 +93,7 @@ function main() {
 
   const changesPath = join(repo, "CHANGES.md");
   let changes = resolveChanges(readFileSync(changesPath, "utf8"));
-  if (version !== ours.trim()) {
+  if (version !== ours.trim() && version !== theirs.trim()) {
     const heading = `## ${version} - merge pstack-claude ${parseVersion(theirs).base} (kadzuya fork)`;
     const entry = `${heading}\n\nThis release merges pstack-claude ${parseVersion(theirs).base}, whose entries follow, under the fork's Projects layer.\n\n`;
     changes = changes.replace(/^## /m, `${entry}## `);

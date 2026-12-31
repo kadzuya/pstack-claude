@@ -24,15 +24,15 @@ Naming: in this repository "upstream" means cursor/plugins, which pstack-claude 
 
 ## Versioning
 
-Claude Code caches an installed plugin under its version and updates it only when the version changes, so a change that keeps the version never reaches an installed copy. The fork's VERSION is `<parent VERSION>-projects.<N>`. Every change under `plugins/pstack` bumps N in the same PR:
+Claude Code caches an installed plugin under its version and updates it only when the version changes, so a change that keeps the version never reaches an installed copy. A parent release imported on its own uses the exact stable upstream VERSION, since this fork is distributed separately. An independent Projects release can use the `<parent VERSION>-projects.<N>` suffix. Every change under `plugins/pstack` needs a new version and matching plugin hash record in the same PR:
 
 1. Edit `VERSION`, and add a `## <version> - <title>` entry at the top of `CHANGES.md`.
 2. `bun tools/generate.mjs` stamps the manifests.
 3. `bun tools/fork-version.mjs` records the new hash. Before the PR merges, a review fix to the plugin reruns it with `--amend`.
 
-A merge of a new parent release resets N to 1 (`0.9.91-projects.1`). `docs/` does not ship in the plugin, so a change there alone needs no bump.
+A merge of a new upstream release (e.g. 1.0.0 to 1.0.1) uses its stable version and keeps all existing CHANGES.md entries, including historical Projects suffixes. It must not add a second local release entry. The independently fetched upstream guard in `tools/release.mjs check-fork-sync` distinguishes that import from a local release fold. `docs/` does not ship in the plugin, so a change there alone needs no bump.
 
-In semver a prerelease sorts below its release, so `0.9.90-projects.1` is "older" than `0.9.90`. Claude Code's `plugin update` moves on any change of version, not only to a higher one (checked with 2.1.302), and the fork never publishes a plain parent version, so this does not hold an update back.
+In semver a prerelease sorts below its release, so `0.9.90-projects.1` is "older" than `0.9.90`. Claude Code's `plugin update` moves on any change of version, not only to a higher one (checked with 2.1.302), and the matching hash record prevents silent changes under either version form.
 
 ## Keeping up with pstack-claude
 
@@ -41,7 +41,9 @@ bun tools/parent-merge.mjs     # adds and fetches the `parent` remote, merges pa
 bun test tests/
 ```
 
-Every parent release conflicts with the fork in the same seven files: `VERSION`, the five manifests the generator stamps from it, and the top of `CHANGES.md`. `tools/parent-merge.mjs` resolves those: it takes the parent's manifests, sets VERSION to `<parent VERSION>-projects.1`, puts a fork entry above the parent's new CHANGES entries, runs the generator and `tools/fork-version.mjs`, and commits the merge. Any other conflict, such as the Projects branch of `session-start.sh` or the two lines in `tools/generate.mjs`, stops it with the merge in progress, to resolve by hand. GitHub's Sync fork button cannot resolve conflicts, so do not use it.
+Run the merge on a fork-owned branch. Resolve VERSION and generated manifests to the imported upstream stable version for a new release, preserve all release entries from both histories, rerun the generator and update the fork's plugin hash. The helper resolves conflicts in these known files; other conflicts remain for the sync task to resolve and test. It does not push. A change to shipped contents without a new upstream release still needs a distinct local version; do not treat that as an already-approved stable import or bypass the release gate. GitHub's Sync fork button cannot resolve conflicts, so do not use it.
+
+Before landing a stable-version import, run `bun tools/release.mjs check-fork-sync <fork-base-sha> <independently-fetched-parent-ref>` on the committed merge, then pass the PR checks for that exact head. Keep both parents in the merge history.
 
 Merge the parent in a PR of its own, not inside a feature PR. After each merge, check that `projects-tools.md` still matches what the merged playbooks say (worktree rules in Feature, the orchestrate store, the autopilot PR steps). A weekly scheduled Claude session in the fork's Project does both.
 
